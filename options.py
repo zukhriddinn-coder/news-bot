@@ -1051,7 +1051,7 @@ def gex_chart(name, a):
     if yp is not None:
         pill(X1, yp, f"NARX {price_s(spot)}", DARK, bg=WHITE, anchor="r")
 
-    T((M, H - 44), "Trading Laboratory · OptionWhales", 21, "regular", fill=(120, 158, 131))
+    T((M, H - 44), "OptionWhales", 21, "regular", fill=(120, 158, 131))
     T((W - M, H - 44), "Investitsion maslahat emas", 21, "regular", fill=(120, 158, 131), anchor="rs")
 
     img = Image.alpha_composite(img, ov).convert("RGB")
