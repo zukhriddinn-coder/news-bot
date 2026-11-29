@@ -26,7 +26,6 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-import yfinance as yf
 
 # ---------------------------------------------------------------------------
 # SETTINGS (you can edit these)
@@ -149,6 +148,7 @@ def esc(s):
 # ----------------------------- Data -----------------------------------------
 
 def collect(symbol):
+    import yfinance as yf                        # only for the Yahoo fallback: a slow import
     t = yf.Ticker(symbol)
     info = t.info or {}
     name = info.get("longName") or info.get("shortName")
@@ -483,7 +483,7 @@ def ow_collect(symbol):
             "oi": lambda: ow_get(f"/oi/{symbol}/change"),
             "dark": lambda: ow_get("/darkpool/recent", ticker=symbol, limit=20),
             "short": lambda: ow_get(f"/short/{symbol}/interest")}
-    with ThreadPoolExecutor(max_workers=4) as ex:
+    with ThreadPoolExecutor(max_workers=len(jobs)) as ex:           # all 7 calls at once
         futures = {k: ex.submit(f) for k, f in jobs.items()}
         out = {k: f.result() for k, f in futures.items()}
     out["session"] = s0
@@ -886,8 +886,9 @@ def gex_chart(name, a):
 
     fdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
     try:
-        import matplotlib
-        serif_path = os.path.join(matplotlib.get_data_path(), "fonts", "ttf", "DejaVuSerif-Italic.ttf")
+        import importlib.util                       # find matplotlib's bundled serif without importing it
+        serif_path = os.path.join(os.path.dirname(importlib.util.find_spec("matplotlib").origin), "mpl-data",
+                                  "fonts", "ttf", "DejaVuSerif-Italic.ttf")
     except Exception:
         serif_path = None
     cache = {}
@@ -1061,11 +1062,19 @@ def gex_chart(name, a):
 
 
 def company_name(symbol):
+    """Company name from Yahoo's quick search (one small request, no yfinance import). Ticker if it fails."""
+    url = "https://query1.finance.yahoo.com/v1/finance/search?" + urllib.parse.urlencode(
+        {"q": symbol, "quotesCount": 3, "newsCount": 0})
     try:
-        info = yf.Ticker(symbol).info or {}
-        return info.get("longName") or info.get("shortName") or symbol
-    except Exception:
-        return symbol
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=6) as r:
+            quotes = json.loads(r.read().decode("utf-8")).get("quotes") or []
+        for q in quotes:
+            if str(q.get("symbol", "")).upper() == symbol.upper():
+                return q.get("longname") or q.get("shortname") or symbol
+    except Exception as exc:
+        print(f"Company name: {type(exc).__name__}")
+    return symbol
 
 
 def ow_report(symbol):
@@ -1073,12 +1082,14 @@ def ow_report(symbol):
     if not OW_KEY:
         print("OW_API_KEY yo'q: Yahoo hisobotiga o'tamiz")
         return False
-    ow = ow_collect(symbol)
+    with ThreadPoolExecutor(max_workers=1) as ex:          # the company name loads while OptionWhales answers
+        name_job = ex.submit(company_name, symbol)
+        ow = ow_collect(symbol)
+        name = name_job.result()
     if not ow:
         print(f"{symbol}: OptionWhales returned nothing, Yahoo fallback")
         return False
     a = ow_analyse(symbol, ow)
-    name = company_name(symbol)
     print(f"{symbol}: OptionWhales flow={bool(a.get('flow'))} gex={bool(a.get('gex'))} "
           f"orders={a.get('tape', {}).get('count', 0)} iv={bool(a.get('iv'))} dark={len(a.get('dark') or [])}")
     icon, word, hint, _ = flow_mood(a)
