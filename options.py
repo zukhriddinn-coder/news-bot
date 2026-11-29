@@ -856,7 +856,12 @@ def split_text(text, limit=3900):
 
 # --- GEX chart -----------------------------------------------------------------
 
+NEG_COLOR = (156, 170, 190)      # manfiy gamma, put wall va short rejim rangi
+NEG_NAME = "Kulrang"              # shu rangning nomi ("Qanday o'qiladi?" matni uchun)
+
+
 def gex_chart(name, a):
+    """GEX card in the Signal kartasi style (dark green, lime accents), drawn with Pillow."""
     gx = a.get("gex")
     spot = a.get("spot")
     if not gx or not spot:
@@ -868,102 +873,257 @@ def gex_chart(name, a):
                   key=lambda r: -abs(num(r.get("net_gex"))))       # strongest gamma levels first
     top_abs = abs(num(rest[0].get("net_gex"))) if rest else 0
     rest = [r for r in rest if abs(num(r.get("net_gex"))) >= 0.03 * top_abs]     # drop almost empty strikes
-    rows = sorted(keep + rest[:max(0, OW_CHART_STRIKES - len(keep))], key=lambda r: num(r["strike"]))
+    rows = sorted(keep + rest[:max(0, OW_CHART_STRIKES - len(keep))], key=lambda r: -num(r["strike"]))  # high on top
     if len(rows) < 4:
         return None
-    import matplotlib
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
 
-    T = THEME
-    plt.rcParams["font.family"] = _font()
-    plt.rcParams["text.parse_math"] = False
+    from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+    S = 2                                           # drawn at 2x, then scaled down: smooth edges
+    W, M = 1080, 64
+    LIME, CORAL, WHITE = (182, 242, 92), NEG_COLOR, (255, 255, 255)
+    INK, MUTED, DIM, DARK = (234, 246, 236), (169, 201, 176), (120, 158, 131), (10, 39, 22)
+
     n = len(rows)
-    fig_h = 3.9 + 0.34 * n
-    fig = plt.figure(figsize=(10, fig_h), dpi=160, facecolor=T["bg"])
-    head = fig.add_axes([0, 1 - 2.2 / fig_h, 1, 2.2 / fig_h])
-    head.set_axis_off()
-    head.set_xlim(0, 1)
-    head.set_ylim(0, 1)
-    head.text(0.04, 0.78, f"${a['symbol']}", fontsize=28, fontweight="bold", color=T["ink"], va="center")
-    head.text(0.04, 0.51, name[:44], fontsize=12.5, color=T["ink"], va="center")
-    head.text(0.04, 0.30, f"Optsion oqimi · GEX · {uz_session(gx['session'])} · "
-                          f"{datetime.now(ZoneInfo(LOCAL_TZ)):%d.%m.%Y %H:%M}", fontsize=9.5, color=T["muted"],
-              va="center")
+    RH = 36                                         # row height
+    Y_STATS, STAT_H = 372, 124
+    Y_PANEL = Y_STATS + STAT_H + 20
+    rows_y0 = Y_PANEL + 96
+    rows_y1 = rows_y0 + n * RH
+    panel_y1 = rows_y1 + 58
+    Y_HELP = panel_y1 + 20
+    HELP_H = 124
+    H = Y_HELP + HELP_H + 84
 
-    def stat(x, label, value, color):
-        head.text(x, 0.80, label, fontsize=9.5, color=T["muted"], va="center")
-        head.text(x, 0.56, value, fontsize=19, fontweight="bold", color=color, va="center")
+    here = os.path.dirname(os.path.abspath(__file__))
+    fdir = os.path.join(here, "fonts")
+    try:
+        import matplotlib
+        serif_path = os.path.join(matplotlib.get_data_path(), "fonts", "ttf", "DejaVuSerif-Italic.ttf")
+    except Exception:
+        serif_path = None
 
-    stat(0.52, "Narx", price_s(spot), T["ink"])
+    cache = {}
+
+    def F(size, kind="bold"):
+        key = (size, kind)
+        if key not in cache:
+            path = {"bold": os.path.join(fdir, "Inter-Bold.otf"), "regular": os.path.join(fdir, "Inter-Regular.otf"),
+                    "serif": serif_path}[kind]
+            try:
+                cache[key] = ImageFont.truetype(path, int(size * S))
+            except Exception:
+                cache[key] = ImageFont.truetype("DejaVuSans-Bold.ttf" if kind == "bold" else "DejaVuSans.ttf", int(size * S))
+        return cache[key]
+
+    # --- background: green gradient, soft glow, faint grid
+    img = Image.new("RGB", (W * S, H * S))
+    col = Image.new("RGB", (1, 3))
+    col.putdata([(14, 58, 32), (10, 39, 22), (6, 23, 14)])
+    img.paste(col.resize((W * S, H * S), Image.BILINEAR))
+    glow = Image.new("L", (W * S, H * S), 0)
+    ImageDraw.Draw(glow).ellipse([(-200) * S, (-420) * S, (W + 200) * S, 420 * S], fill=120)
+    glow = glow.filter(ImageFilter.GaussianBlur(160 * S))
+    img = Image.composite(Image.new("RGB", img.size, (46, 139, 74)), img, glow)
+    img = img.convert("RGBA")
+    ov = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(ov)
+    for x in range(0, W, 54):
+        d.line([(x * S, 0), (x * S, H * S)], fill=(255, 255, 255, 9), width=S)
+    for y in range(0, H, 54):
+        d.line([(0, y * S), (W * S, y * S)], fill=(255, 255, 255, 9), width=S)
+    img = Image.alpha_composite(img, ov)
+    ov = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(ov)
+
+    def P(*v):
+        return [int(x * S) for x in v]
+
+    def T(xy, text, size, kind="bold", fill=INK, anchor="ls", track=0):
+        f = F(size, kind)
+        if not track:
+            d.text(P(*xy), text, font=f, fill=fill, anchor=anchor)
+            return d.textlength(text, font=f) / S
+        w = sum(d.textlength(ch, font=f) for ch in text) + track * S * (len(text) - 1)
+        x = xy[0] * S - (w if anchor[0] == "r" else w / 2 if anchor[0] == "m" else 0)
+        for ch in text:
+            d.text((x, xy[1] * S), ch, font=f, fill=fill, anchor="l" + anchor[1])
+            x += d.textlength(ch, font=f) + track * S
+        return w / S
+
+    def tw(text, size, kind="bold"):
+        return d.textlength(text, font=F(size, kind)) / S
+
+    def glass(box, r=26, fill=(255, 255, 255, 15), line=(255, 255, 255, 30)):
+        d.rounded_rectangle(P(*box), radius=r * S, fill=fill, outline=line, width=S)
+
+    def lime_tile(box, r=26):
+        x0, y0, x1, y1 = P(*box)
+        grad = Image.new("RGB", (3, 1))
+        grad.putdata([(217, 249, 157), (155, 227, 107), (95, 199, 122)])
+        grad = grad.resize((x1 - x0, y1 - y0), Image.BILINEAR)
+        mask = Image.new("L", (x1 - x0, y1 - y0), 0)
+        ImageDraw.Draw(mask).rounded_rectangle([0, 0, x1 - x0 - 1, y1 - y0 - 1], radius=r * S, fill=255)
+        ov.paste(grad.convert("RGBA"), (x0, y0), mask)
+
+    def pill(x, y, text, fg, bg=None, line=None, size=15, anchor="l", pad=14, h=32):
+        w = tw(text, size) + 2 * pad
+        x0 = x - w if anchor == "r" else x - w / 2 if anchor == "m" else x
+        d.rounded_rectangle(P(x0, y - h / 2, x0 + w, y + h / 2), radius=h / 2 * S, fill=bg, outline=line,
+                            width=int(1.5 * S) if line else 0)
+        T((x0 + pad, y), text, size, fill=fg, anchor="lm")
+        return x0, x0 + w
+
+    # --- top row: brand + label
+    d.rounded_rectangle(P(M, 64, M + 40, 104), radius=12 * S, outline=LIME, width=2 * S)
+    d.rounded_rectangle(P(M + 13, 77, M + 27, 91), radius=4 * S, fill=LIME)
+    T((M + 56, 84), "TRADING LABORATORY", 21, fill=(207, 233, 213), anchor="lm", track=3.4)
+    lw = tw("GEX", 16) + 28
+    tw2 = tw("Optsion oqimi", 19, "regular")
+    x0 = W - M - (10 + lw + 12 + tw2 + 22)
+    d.rounded_rectangle(P(x0, 62, W - M, 106), radius=22 * S, fill=(255, 255, 255, 18), outline=(255, 255, 255, 36),
+                        width=S)
+    d.rounded_rectangle(P(x0 + 8, 70, x0 + 8 + lw, 98), radius=14 * S, fill=LIME)
+    T((x0 + 8 + 14, 84), "GEX", 16, fill=DARK, anchor="lm", track=1)
+    T((x0 + 8 + lw + 12, 84), "Optsion oqimi", 19, "regular", fill=(221, 239, 224), anchor="lm")
+
+    # --- title block
+    now = datetime.now(ZoneInfo(LOCAL_TZ))
+    T((M, 166), f"DILERLAR GAMMASI · {now:%d.%m.%Y} · {now:%H:%M}", 18, fill=(159, 212, 138), track=3.2)
+    sym = a["symbol"]
+    size = 132 if len(sym) <= 4 else 108
+    w_sym = T((M - 4, 300), sym, size, fill=WHITE)
     reg = gx["regime"]
-    stat(0.74, "Gamma rejimi", reg.upper() if reg else "—", T["down"] if reg == "short" else T["up"] if reg == "long"
-         else T["ink"])
-    icon, word, _, tone = flow_mood(a)
-    color = T[tone]
-    head.text(0.52, 0.25, f" Oqim: {word.upper()} ", fontsize=11, fontweight="bold", color=color, va="center",
-              bbox=dict(boxstyle="round,pad=0.45,rounding_size=0.8", facecolor=T["bg"], edgecolor=color,
-                        linewidth=1.3))
-    head.plot([0.04, 0.96], [0.04, 0.04], color=T["line"], linewidth=1)
+    reg_col = CORAL if reg == "short" else LIME
+    T((M + w_sym + 18, 296), f"{reg} gamma" if reg in ("long", "short") else "gamma", 50, "serif", fill=reg_col)
+    T((M, 344), name[:46], 25, "regular", fill=MUTED)
 
-    ax = fig.add_axes([0.2, 0.95 / fig_h, 0.74, (fig_h - 3.25) / fig_h], facecolor=T["bg"])
-    ys = list(range(n))
+    icon, word, _, tone = flow_mood(a)
+    fcol = {"up": LIME, "down": CORAL}.get(tone, (255, 214, 10))
+    label = {"Bullish": "BULLISH", "Bearish": "BEARISH"}.get(word, "NEYTRAL")
+    T((W - M, 226), "Yirik buyurtmalar", 17, "regular", fill=DIM, anchor="rs")
+    ftxt = "OQIM · " + label
+    pw = sum(d.textlength(ch, font=F(17)) for ch in ftxt) / S + 0.6 * (len(ftxt) - 1) + 38 + 22
+    px0 = W - M - pw
+    d.rounded_rectangle(P(px0, 242, W - M, 284), radius=21 * S, fill=fcol + (34,), outline=fcol, width=int(1.5 * S))
+    d.ellipse(P(px0 + 16, 257, px0 + 28, 269), fill=fcol)
+    T((px0 + 38, 263), ftxt, 17, fill=fcol, anchor="lm", track=0.6)
+
+    # --- stats
+    stats = [("NARX", price_s(spot), DARK, "Joriy narx"),
+             ("GAMMA FLIP", price_s(gx["flip"]), WHITE, "Rejim chegarasi"),
+             ("CALL WALL", price_s(gx["call_wall"]), LIME, "Qarshilik"),
+             ("PUT WALL", price_s(gx["put_wall"]), CORAL, "Tayanch")]
+    gap = 16
+    sw = (W - 2 * M - 3 * gap) / 4
+    for i, (lab, val, c, sub) in enumerate(stats):
+        bx = M + i * (sw + gap)
+        box = (bx, Y_STATS, bx + sw, Y_STATS + STAT_H)
+        if i == 0:
+            lime_tile(box, 24)
+        else:
+            glass(box, 24)
+        T((bx + 22, Y_STATS + 34), lab, 14, fill=(22, 68, 39) if i == 0 else MUTED, track=2.2)
+        vs = 38 if tw(val, 38) < sw - 40 else 30
+        T((bx + 22, Y_STATS + 82), val, vs, fill=c)
+        T((bx + 22, Y_STATS + 108), sub, 14, "regular", fill=(31, 77, 46) if i == 0 else DIM)
+
+    # --- chart panel
+    glass((M, Y_PANEL, W - M, panel_y1), 28)
+    T((M + 28, Y_PANEL + 46), "Strike bo'yicha net GEX", 23, fill=WHITE)
+    T((M + 28, Y_PANEL + 72), "Dilerlarning gamma ekspozitsiyasi, $", 16, "regular", fill=DIM)
+    lx = W - M - 28
+    lx -= T((lx, Y_PANEL + 46), "musbat", 16, "regular", fill=MUTED, anchor="rs") + 10
+    d.rounded_rectangle(P(lx - 14, Y_PANEL + 35, lx, Y_PANEL + 47), radius=3 * S, fill=LIME)
+    lx -= 34
+    lx -= T((lx, Y_PANEL + 46), "manfiy", 16, "regular", fill=MUTED, anchor="rs") + 10
+    d.rounded_rectangle(P(lx - 14, Y_PANEL + 35, lx, Y_PANEL + 47), radius=3 * S, fill=CORAL)
+
+    LAB_R = M + 28 + 168                            # strike labels end here
+    X0, X1 = LAB_R + 22, W - M - 28
+    XC = (X0 + X1) / 2
     vals = [num(r.get("net_gex")) for r in rows]
-    ax.barh(ys, vals, color=[T["up"] if v >= 0 else T["down"] for v in vals], height=0.7, zorder=2)
-    ax.axvline(0, color=T["line"], linewidth=1, zorder=1)
+    span = max([abs(v) for v in vals] + [1]) * 1.08
+    half = (X1 - X0) / 2
+
+    def X(v):
+        return XC + v / span * half
+
+    # grid + ticks
+    for k in (-1, -0.5, 0, 0.5, 1):
+        gx_ = XC + k * half
+        d.line(P(gx_, rows_y0 - 6, gx_, rows_y1 + 4), fill=(255, 255, 255, 46 if k == 0 else 16), width=S)
+        v = k * span
+        txt = "0" if k == 0 else ("−" if v < 0 else "") + big(abs(v))
+        T((gx_, rows_y1 + 30), txt, 14, "regular", fill=DIM, anchor="ms")
+
     strikes = [num(r["strike"]) for r in rows]
-    labels = []
-    for s_ in strikes:
-        tag = ""
-        if gx["call_wall"] and abs(s_ - gx["call_wall"]) < 1e-6:
-            tag = "call wall  "
-        elif gx["put_wall"] and abs(s_ - gx["put_wall"]) < 1e-6:
-            tag = "put wall  "
-        labels.append(f"{tag}{price_s(s_)}")
-    ax.set_yticks(ys)
-    ax.set_yticklabels(labels, fontsize=9, color=T["ink"])
-    for lab, s_ in zip(ax.get_yticklabels(), strikes):
-        if gx["call_wall"] and abs(s_ - gx["call_wall"]) < 1e-6:
-            lab.set_color(T["up"]); lab.set_fontweight("bold")
-        elif gx["put_wall"] and abs(s_ - gx["put_wall"]) < 1e-6:
-            lab.set_color(T["down"]); lab.set_fontweight("bold")
-    ax.tick_params(axis="y", length=0, pad=6)
-    ax.tick_params(axis="x", colors=T["muted"], labelsize=8.5, length=0)
-    ax.xaxis.set_major_formatter(lambda v, _: ("−" if v < 0 else "") + big(abs(v)))
-    span = max([abs(v) for v in vals] + [1])
-    ax.set_xlim(-span * 1.15, span * 1.15)
-    ax.grid(axis="x", color=T["line"], linewidth=0.8, zorder=0)
-    for side in ax.spines.values():
-        side.set_visible(False)
+    cw, pwall = gx["call_wall"], gx["put_wall"]
+    for i, (s_, v) in enumerate(zip(strikes, vals)):
+        cy = rows_y0 + i * RH + RH / 2
+        is_cw = cw and abs(s_ - cw) < 1e-6
+        is_pw = pwall and abs(s_ - pwall) < 1e-6
+        if is_cw or is_pw:
+            c = LIME if is_cw else CORAL
+            d.rounded_rectangle(P(M + 14, cy - RH / 2 + 2, W - M - 14, cy + RH / 2 - 2), radius=10 * S, fill=c + (22,))
+            T((LAB_R, cy), price_s(s_), 18, fill=c, anchor="rm")
+            T((LAB_R - tw(price_s(s_), 18) - 10, cy), "call wall" if is_cw else "put wall", 14, "regular", fill=c,
+              anchor="rm")
+        else:
+            T((LAB_R, cy), price_s(s_), 17, "regular", fill=INK, anchor="rm")
+        bh = 20
+        x_a, x_b = sorted((XC, X(v)))
+        if x_b - x_a < 3:
+            x_b = x_a + 3 if v >= 0 else x_b
+            x_a = x_b - 3
+        d.rounded_rectangle(P(x_a, cy - bh / 2, x_b, cy + bh / 2), radius=5 * S, fill=LIME if v >= 0 else CORAL)
 
     def y_of(level):
-        below = [i for i, s_ in enumerate(strikes) if s_ <= level]
-        if not below or below[-1] >= n - 1:
-            return None
-        i = below[-1]
-        lo, hi = strikes[i], strikes[i + 1]
-        return i + (level - lo) / (hi - lo) if hi > lo else i
+        """Strikes go down the panel from high to low; place a price between its two neighbours."""
+        for i in range(n - 1):
+            hi_, lo_ = strikes[i], strikes[i + 1]
+            if lo_ <= level <= hi_:
+                t = (hi_ - level) / (hi_ - lo_) if hi_ > lo_ else 0
+                return rows_y0 + (i + t) * RH + RH / 2
+        return None
 
-    placed = []
-    for level, col, text, style in ((spot, T["accent"], f" narx {price_s(spot)} ", (0, (4, 3))),
-                                    (gx["flip"], T["muted"], f" gamma flip {price_s(gx['flip'])} ", (0, (1, 2)))):
-        y = y_of(level) if level else None
-        if y is None:
-            continue
-        ax.axhline(y, color=col, linestyle=style, linewidth=1.3, zorder=3)
-        left = any(abs(y - y0) < 1.0 for y0 in placed)              # too close to the price label: other side
-        placed.append(y)
-        ax.text(-span * 1.13 if left else span * 1.13, y, text, color=col, fontsize=8.5,
-                ha="left" if left else "right", va="center", fontweight="bold", zorder=5,
-                bbox=dict(boxstyle="round,pad=0.25,rounding_size=0.5", facecolor=T["bg"], edgecolor=col, linewidth=1))
-    ax.text(-span * 1.13, n - 0.4, "◀ manfiy gamma", color=T["down"], fontsize=9.5, fontweight="bold", va="bottom")
-    ax.text(span * 1.13, n - 0.4, "musbat gamma ▶", color=T["up"], fontsize=9.5, fontweight="bold", va="bottom",
-            ha="right")
-    fig.text(0.04, 0.32 / fig_h, "Strike bo'yicha dilerlar gammasi (net GEX, $)", fontsize=8, color=T["muted"])
-    fig.text(0.96, 0.32 / fig_h, "Trading Laboratory · OptionWhales (~15 daq.)", fontsize=8, color=T["muted"], ha="right")
+    def dashed(y, color, dash, gap_, width):
+        x = X0
+        while x < X1:
+            d.line(P(x, y, min(x + dash, X1), y), fill=color, width=int(width * S))
+            x += dash + gap_
+
+    yf = y_of(gx["flip"]) if gx["flip"] else None
+    yp = y_of(spot)
+    same = yf is not None and yp is not None and abs(yf - yp) < 4
+    if yf is not None and not same:
+        dashed(yf, LIME + (200,), 3, 5, 2)
+    if yp is not None:
+        dashed(yp, WHITE + (230,), 9, 6, 2)
+    if yf is not None:                              # labels last, so no line crosses them
+        pill(X0 + 6, yf, f"FLIP {price_s(gx['flip'])}", LIME, bg=(9, 34, 19, 255), line=LIME, size=13, pad=10, h=26)
+    if yp is not None:
+        pill(X1 - 6, yp, f"NARX {price_s(spot)}", DARK, bg=WHITE, size=13, anchor="r", pad=10, h=26)
+
+    # --- how to read
+    lime_tile((M, Y_HELP, W - M, Y_HELP + HELP_H), 26)
+    d.rounded_rectangle(P(M + 26, Y_HELP + 30, M + 90, Y_HELP + 94), radius=18 * S, fill=DARK)
+    cx_, cy_ = M + 58, Y_HELP + 62                  # magnet icon
+    d.arc(P(cx_ - 15, cy_ - 15, cx_ + 15, cy_ + 15), 180, 360, fill=LIME, width=int(4 * S))
+    d.line(P(cx_ - 13, cy_, cx_ - 13, cy_ + 14), fill=LIME, width=int(4 * S))
+    d.line(P(cx_ + 13, cy_, cx_ + 13, cy_ + 14), fill=LIME, width=int(4 * S))
+    T((M + 112, Y_HELP + 50), "Qanday o'qiladi?", 26, fill=DARK)
+    T((M + 112, Y_HELP + 80), "Yashil darajalarda narx sekinlashadi va ushlanib qoladi (magnit).", 17, "regular",
+      fill=(31, 77, 46))
+    T((M + 112, Y_HELP + 104), f"{NEG_NAME} darajalarda harakat tezlashadi. Call wall qarshilik, put wall tayanch.", 17,
+      "regular", fill=(31, 77, 46))
+
+    T((M, H - 40), "Trading Laboratory · OptionWhales (~15 daq.)", 17, "regular", fill=(110, 148, 121))
+    T((W - M, H - 40), "Investitsion maslahat emas", 17, "regular", fill=(110, 148, 121), anchor="rs")
+
+    img = Image.alpha_composite(img, ov).convert("RGB")
     buf = io.BytesIO()
-    fig.savefig(buf, format="png", facecolor=T["bg"])
-    plt.close(fig)
+    img.save(buf, format="PNG", optimize=True)
     return buf.getvalue()
 
 
