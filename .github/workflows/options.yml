@@ -29,16 +29,25 @@ jobs:
       - uses: actions/checkout@v5
 
       - uses: actions/setup-python@v6
+        id: py
         with:
           python-version: "3.12"
-          cache: pip                                   # reuse downloaded packages (faster start)
-          cache-dependency-path: .github/workflows/options.yml
 
-      - name: Install
-        run: pip install yfinance matplotlib
+      - name: Restore ready packages               # yfinance + matplotlib already installed: no pip on most runs
+        id: venv
+        uses: actions/cache@v4
+        with:
+          path: ~/venv
+          key: options-venv-${{ runner.os }}-${{ steps.py.outputs.python-version }}-v1
+
+      - name: Install (only when the cache is empty)
+        if: steps.venv.outputs.cache-hit != 'true'
+        run: |
+          python -m venv ~/venv
+          ~/venv/bin/pip install --quiet yfinance matplotlib
 
       - name: Analyse options and reply
-        run: python options.py
+        run: ~/venv/bin/python options.py
         env:
           OPTIONS_BOT_TOKEN: ${{ secrets.OPTIONS_BOT_TOKEN }}
           OW_API_KEY: ${{ secrets.OW_API_KEY }}
