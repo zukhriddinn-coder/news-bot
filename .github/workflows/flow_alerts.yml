@@ -1,9 +1,7 @@
 name: Call oqimi signallari
 
 on:
-  schedule:
-    - cron: "20 13 * * 1-5"       # du-ju, 13:20 UTC: bozor ochilishidan oldin (yozda ham, qishda ham)
-  workflow_dispatch:
+  workflow_dispatch:              # har savdo kuni 08:35 NY da Apps Script (flowAlertsTick) ishga tushiradi
     inputs:
       test:
         description: "Sinov: chatga bitta namuna xabar yuborish"
@@ -34,7 +32,7 @@ env:
 jobs:
   morning:                        # ochilishdan 12:45 ET gacha
     runs-on: ubuntu-latest
-    timeout-minutes: 340
+    timeout-minutes: 355
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -52,7 +50,7 @@ jobs:
           REPLAY_DAY: ${{ inputs.replay_day }}
           REPLAY_TICKER: ${{ inputs.replay_ticker }}
       - uses: actions/upload-artifact@v4
-        if: ${{ !inputs.test && !inputs.replay_day }}
+        if: ${{ always() && !inputs.test && !inputs.replay_day }}   # vaqt tugasa ham holat saqlansin
         with:
           name: flow-state
           path: flow_state.json
