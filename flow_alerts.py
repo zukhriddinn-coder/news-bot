@@ -247,21 +247,25 @@ def caption(x):
 # ----------------------------- Rasm (Signal kartasi uslubi) ----------------
 
 _FONTS = {"bold": ["Inter-Bold", "Inter-SemiBold", "DejaVuSans-Bold", "LiberationSans-Bold"],
-          "regular": ["Inter-Regular", "Inter-Medium", "DejaVuSans.", "LiberationSans-Regular"],
+          "regular": ["Inter-Regular", "Inter-Medium", "DejaVuSans", "LiberationSans-Regular"],
           "serif": ["LiberationSerif-Italic", "DejaVuSerif-Italic", "FreeSerifItalic", "Inter-Italic"]}
 _font_paths = {}
+_HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def font(size, kind="bold"):
+    """Repo'dagi fonts/ papkasi birinchi; tizim shriftlari faqat nomi AYNAN mos kelsa (Inter-BoldItalic emas)."""
     from PIL import ImageFont
     if kind is True:
         kind = "bold"
     elif kind is False:
         kind = "regular"
     if kind not in _font_paths:
-        files = glob.glob("/usr/share/fonts/**/*", recursive=True)
-        _font_paths[kind] = next((p for n in _FONTS[kind] for p in files
-                                  if n in os.path.basename(p) and p.lower().endswith((".ttf", ".otf"))), None)
+        files = glob.glob(os.path.join(_HERE, "fonts", "*")) + glob.glob("/usr/share/fonts/**/*", recursive=True)
+        files = [p for p in files if p.lower().endswith((".ttf", ".otf"))]
+        stem = lambda p: os.path.splitext(os.path.basename(p))[0]
+        _font_paths[kind] = next((p for n in _FONTS[kind] for p in files if stem(p) == n), None)
+        print(f"Shrift {kind}: {_font_paths[kind]}")
     try:
         return ImageFont.truetype(_font_paths[kind], size)
     except (OSError, TypeError, AttributeError):
